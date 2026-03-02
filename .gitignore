@@ -1,0 +1,44 @@
+# .gitignore - Audio Classification Project
+
+# Python
+__pycache__/
+*.py[cod]
+*$py.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+*.egg
+.pytest_cache/
+.coverage
+
+# Virtual Environment
+venv/
+env/
+ENV/
+.venv
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+
+# Data & Models (keep outputs, exclude large files)
+*.wav
+*.mp3
+*.flac
+
+# Testing
+.pytest_cache/
+htmlcov/
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Large output files (optional - uncomment if needed)
+# outputs/X.npy
+# outputs/y.npy
