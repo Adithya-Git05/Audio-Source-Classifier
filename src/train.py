@@ -1,16 +1,14 @@
 """
 Model training and evaluation module.
-Trains RandomForestClassifier on CPU using scikit-learn with class imbalance fixes.
-Uses SMOTE (Synthetic Minority Over-sampling Technique) to balance training data.
+Trains RandomForestClassifier on balanced datasets.
 """
 
-from typing import Tuple
+from typing import Tuple, Dict
 
 import numpy as np
 from sklearn.ensemble import RandomForestClassifier
-from sklearn.metrics import classification_report, confusion_matrix
+from sklearn.metrics import classification_report, confusion_matrix, accuracy_score
 from sklearn.model_selection import train_test_split
-from imblearn.over_sampling import SMOTE
 
 
 class ModelTrainer:
@@ -31,11 +29,13 @@ class ModelTrainer:
         self.X_test = None
         self.y_train = None
         self.y_test = None
+        self.class_names = None
 
     def split_data(
         self,
         X: np.ndarray,
         y: np.ndarray,
+        class_names: list,
         test_size: float = 0.2
     ) -> Tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
         """
@@ -44,6 +44,7 @@ class ModelTrainer:
         Args:
             X: Feature matrix (n_samples, n_features)
             y: Target labels (n_samples,)
+            class_names: List of class names
             test_size: Proportion of data for testing (default: 0.2)
 
         Returns:
@@ -65,21 +66,25 @@ class ModelTrainer:
             random_state=self.random_state,
             stratify=y
         )
+        
+        self.class_names = class_names
 
         print(f"Train set size: {len(self.X_train)} samples")
         print(f"Test set size: {len(self.X_test)} samples")
-        print(f"Train class distribution: {np.bincount(self.y_train)}")
-        print(f"Test class distribution: {np.bincount(self.y_test)}")
+        print(f"Train class distribution:")
+        for idx, class_name in enumerate(class_names):
+            count = np.sum(self.y_train == idx)
+            print(f"  {class_name}: {count}")
+        print(f"Test class distribution:")
+        for idx, class_name in enumerate(class_names):
+            count = np.sum(self.y_test == idx)
+            print(f"  {class_name}: {count}")
 
         return self.X_train, self.X_test, self.y_train, self.y_test
 
     def train(self) -> RandomForestClassifier:
         """
-        Train RandomForestClassifier with SMOTE and optimized class weights.
-        
-        Fixes class imbalance by:
-        1. Applying SMOTE at 50% ratio (creates synthetic samples to reach 50% of majority class)
-        2. Using moderate class weights to penalize minority class misclassification
+        Train RandomForestClassifier.
 
         Returns:
             Trained model
@@ -90,34 +95,25 @@ class ModelTrainer:
         if self.X_train is None or self.y_train is None:
             raise RuntimeError("Training data not set. Call split_data first.")
 
-        # Step 1: Apply SMOTE at 50% sampling ratio (not full balance)
-        print("\nApplying SMOTE (Synthetic Minority Over-sampling at 50% ratio)...")
-        smote = SMOTE(sampling_strategy=0.5, random_state=self.random_state, k_neighbors=3)
-        X_train_balanced, y_train_balanced = smote.fit_resample(self.X_train, self.y_train)
-        
-        original_distribution = np.bincount(self.y_train)
-        balanced_distribution = np.bincount(y_train_balanced)
-        print(f"Original training distribution: {original_distribution}")
-        print(f"Balanced training distribution: {balanced_distribution}")
-        print(f"New synthetic samples created: {len(X_train_balanced) - len(self.X_train)}")
-
-        # Step 2: Train with moderate class weights
-        print("\nTraining RandomForestClassifier (scikit-learn)...")
+        print("\nTraining RandomForestClassifier...")
         self.model = RandomForestClassifier(
             n_estimators=self.n_estimators,
-            class_weight={0: 1, 1: 5},  # Give sound-bible 5x weight (moderate penalty)
             random_state=self.random_state,
             n_jobs=-1,
             verbose=0,
-            max_depth=15
+            max_depth=20
         )
 
-        self.model.fit(X_train_balanced, y_train_balanced)
+        self.model.fit(self.X_train, self.y_train)
         print("Training completed.")
+
+        # Training accuracy
+        train_accuracy = self.model.score(self.X_train, self.y_train)
+        print(f"Training Accuracy: {train_accuracy:.4f}")
 
         return self.model
 
-    def evaluate(self) -> dict:
+    def evaluate(self) -> Dict:
         """
         Evaluate model on test set.
 
@@ -133,34 +129,35 @@ class ModelTrainer:
         if self.X_test is None or self.y_test is None:
             raise RuntimeError("Test data not set. Call split_data first.")
 
-        print("\nEvaluating model on test set...")
+        print("\n" + "=" * 70)
+        print("MODEL EVALUATION ON TEST SET")
+        print("=" * 70)
 
         # Predictions
         y_pred = self.model.predict(self.X_test)
 
         # Accuracy
-        accuracy = self.model.score(self.X_test, self.y_test)
-        print(f"Test Accuracy: {accuracy:.4f}")
+        accuracy = accuracy_score(self.y_test, y_pred)
+        print(f"\nOverall Accuracy: {accuracy:.4f}")
 
         # Classification report
         print("\nClassification Report:")
-        report = classification_report(
+        print(classification_report(
             self.y_test,
             y_pred,
-            target_names=["free-sound", "sound-bible"],
+            target_names=self.class_names,
             digits=4
-        )
-        print(report)
+        ))
 
         # Confusion matrix
         cm = confusion_matrix(self.y_test, y_pred)
-        print(f"Confusion Matrix:\n{cm}")
+        print("Confusion Matrix:")
+        print(cm)
 
         return {
             "accuracy": accuracy,
-            "y_pred": y_pred,
-            "classification_report": report,
-            "confusion_matrix": cm
+            "confusion_matrix": cm,
+            "predictions": y_pred
         }
 
     def get_feature_importance(self) -> np.ndarray:

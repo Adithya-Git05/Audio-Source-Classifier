@@ -39,6 +39,18 @@ htmlcov/
 .DS_Store
 Thumbs.db
 
-# Large output files (optional - uncomment if needed)
-# outputs/X.npy
-# outputs/y.npy
+# Large datasets
+dataset/
+archive/
+archive.zip
+
+# Generated model files
+models/*.h5
+models/*.pkl
+models/*.keras
+
+# Generated output files & data
+outputs/*.npy
+outputs/feature_names.txt
+*_output.txt
+*_log.txt

@@ -1,9 +1,12 @@
 """
-Data loading module for MUSAN dataset from Hugging Face.
+Data loading module for folder-based audio classification.
+Supports multiple audio classes organized in folder structure.
 """
 
 import os
-from typing import Tuple, List
+from pathlib import Path
+from typing import Tuple, List, Dict
+import random
 
 import librosa
 import numpy as np
@@ -11,88 +14,16 @@ from tqdm import tqdm
 
 
 class DataLoader:
-    """Load and preprocess MUSAN dataset."""
+    """Load and preprocess audio files from folder structure."""
 
-    def __init__(self, max_duration: float = 2.0, sample_rate: int = 16000):
+    def __init__(self, sample_rate: int = 22050):
         """
         Initialize DataLoader.
 
         Args:
-            max_duration: Maximum audio duration in seconds (default: 2.0)
-            sample_rate: Target sample rate for audio files (default: 16000)
+            sample_rate: Target sample rate for audio files (default: 22050)
         """
-        self.max_duration = max_duration
         self.sample_rate = sample_rate
-        self.max_samples = int(max_duration * sample_rate)
-
-    def load_dataset(self) -> Tuple[List[str], List[str], List[int]]:
-        """
-        Load MUSAN dataset from Hugging Face with manual path handling.
-
-        Returns:
-            Tuple of (audio_paths, labels, label_indices)
-                - audio_paths: List of audio file paths
-                - labels: List of label strings ("free-sound" or "sound-bible")
-                - label_indices: List of encoded label indices
-
-        Raises:
-            RuntimeError: If dataset fails to load or has unexpected structure
-        """
-        try:
-            print("Loading MUSAN dataset from Hugging Face...")
-            # Download dataset files without automatic processing
-            from huggingface_hub import snapshot_download
-            
-            repo_dir = snapshot_download(
-                repo_id="FluidInference/musan",
-                repo_type="dataset",
-                cache_dir=os.path.expanduser("~/.cache/huggingface/datasets")
-            )
-
-            audio_paths = []
-            labels = []
-            label_encoding = {"free-sound": 0, "sound-bible": 1}
-
-            # Manually walk through the downloaded directory structure
-            print(f"\nSearching for audio files in {repo_dir}...")
-            for root, dirs, files in os.walk(repo_dir):
-                for file in tqdm(files, desc=f"Processing {os.path.basename(root)}", leave=False):
-                    if file.endswith('.wav'):
-                        try:
-                            full_path = os.path.join(root, file)
-                            
-                            # Determine label from directory structure
-                            # Structure: .../noise/free-sound/... or .../noise/sound-bible/...
-                            path_parts = full_path.replace("\\", "/").split("/")
-                            label = None
-                            
-                            for i, part in enumerate(path_parts):
-                                if part in label_encoding:
-                                    label = part
-                                    break
-                            
-                            if label is None:
-                                continue
-
-                            audio_paths.append(full_path)
-                            labels.append(label)
-
-                        except Exception as e:
-                            continue
-
-            if not audio_paths:
-                raise RuntimeError("No valid audio files found in dataset")
-
-            label_indices = [label_encoding[label] for label in labels]
-
-            print(f"\nLoaded {len(audio_paths)} audio files")
-            print(f"Class distribution: free-sound={labels.count('free-sound')}, "
-                  f"sound-bible={labels.count('sound-bible')}")
-
-            return audio_paths, labels, label_indices
-
-        except Exception as e:
-            raise RuntimeError(f"Failed to load dataset: {str(e)}")
 
     def load_audio(self, audio_path: str) -> np.ndarray:
         """
@@ -102,7 +33,7 @@ class DataLoader:
             audio_path: Path to audio file
 
         Returns:
-            Audio time series as numpy array
+            Audio time series as numpy array (mono)
 
         Raises:
             RuntimeError: If audio file cannot be loaded
@@ -111,22 +42,102 @@ class DataLoader:
             audio, _ = librosa.load(
                 audio_path,
                 sr=self.sample_rate,
-                mono=True,
-                duration=self.max_duration
+                mono=True
             )
-
-            # Pad or truncate to max_samples
-            if len(audio) < self.max_samples:
-                audio = np.pad(audio, (0, self.max_samples - len(audio)))
-            else:
-                audio = audio[:self.max_samples]
-
             return audio
-
         except Exception as e:
             raise RuntimeError(f"Failed to load audio {audio_path}: {str(e)}")
 
-    def load_audio_batch(self, audio_paths: List[str]) -> np.ndarray:
+    def load_dataset(self, dataset_path: str, balance: bool = True) -> Tuple[List[str], np.ndarray, Dict[str, int], List[str]]:
+        """
+        Load dataset from folder structure.
+        
+        Expected structure:
+            dataset_path/
+                class_1/
+                    audio1.wav
+                    audio2.wav
+                class_2/
+                    audio1.wav
+                    audio2.wav
+
+        Args:
+            dataset_path: Path to dataset root directory
+            balance: If True, balance classes by sampling equal number of files per class
+
+        Returns:
+            Tuple of (audio_paths, labels, class_mapping, class_names)
+                - audio_paths: List of audio file paths
+                - labels: Numpy array of encoded label indices
+                - class_mapping: Dict mapping class names to indices
+                - class_names: List of class names in order
+
+        Raises:
+            RuntimeError: If dataset structure is invalid or no audio files found
+        """
+        dataset_path = Path(dataset_path)
+        
+        if not dataset_path.exists():
+            raise RuntimeError(f"Dataset path does not exist: {dataset_path}")
+
+        # Find all class folders
+        class_folders = [d for d in dataset_path.iterdir() if d.is_dir() and not d.name.startswith('.')]
+        
+        if not class_folders:
+            raise RuntimeError(f"No class folders found in {dataset_path}")
+
+        class_names = sorted([d.name for d in class_folders])
+        class_mapping = {name: idx for idx, name in enumerate(class_names)}
+
+        print(f"Found {len(class_names)} classes: {class_names}")
+
+        # Load audio files per class
+        class_audio_files: Dict[str, List[str]] = {cls: [] for cls in class_names}
+        
+        for class_folder in class_folders:
+            class_name = class_folder.name
+            wav_files = list(class_folder.glob("*.wav"))
+            
+            if not wav_files:
+                print(f"Warning: No .wav files found in {class_folder}")
+                continue
+            
+            class_audio_files[class_name] = [str(f) for f in wav_files]
+            print(f"  {class_name}: {len(wav_files)} files")
+
+        # Balance dataset if requested
+        if balance:
+            print("\nBalancing dataset...")
+            min_files = min(len(files) for files in class_audio_files.values() if files)
+            print(f"  Sampling {min_files} files per class...")
+            
+            for class_name in class_names:
+                if class_audio_files[class_name]:
+                    class_audio_files[class_name] = random.sample(
+                        class_audio_files[class_name],
+                        min(min_files, len(class_audio_files[class_name]))
+                    )
+
+        # Compile final lists
+        audio_paths = []
+        labels = []
+        
+        for class_name in class_names:
+            for audio_path in class_audio_files[class_name]:
+                audio_paths.append(audio_path)
+                labels.append(class_mapping[class_name])
+
+        labels = np.array(labels)
+
+        print(f"\nLoaded {len(audio_paths)} audio files")
+        print("Class distribution:")
+        for class_name in class_names:
+            count = np.sum(labels == class_mapping[class_name])
+            print(f"  {class_name}: {count} files")
+
+        return audio_paths, labels, class_mapping, class_names
+
+    def load_audio_batch(self, audio_paths: List[str]) -> Tuple[List[np.ndarray], List[int]]:
         """
         Load multiple audio files.
 
@@ -134,7 +145,9 @@ class DataLoader:
             audio_paths: List of audio file paths
 
         Returns:
-            Array of audio samples (n_samples, max_samples)
+            Tuple of (audio_data, failed_indices)
+                - audio_data: List of audio arrays
+                - failed_indices: Indices of files that failed to load
         """
         audio_data = []
         failed_indices = []
@@ -148,8 +161,8 @@ class DataLoader:
 
         if failed_indices:
             print(f"Warning: Failed to load {len(failed_indices)} audio files")
-
+        
         if not audio_data:
             raise RuntimeError("No audio files could be loaded")
 
-        return np.array(audio_data), failed_indices
+        return audio_data, failed_indices
